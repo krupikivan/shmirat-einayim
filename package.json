@@ -1,0 +1,16 @@
+{
+  "name": "shmirat-einayim",
+  "version": "1.0.0",
+  "description": "Chrome extension that blurs images and video thumbnails containing women (local, best-effort).",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "package": "npm run build && node scripts/package.mjs"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "MIT",
+  "dependencies": {
+    "@vladmandic/face-api": "^1.7.15"
+  },
+  "private": true
+}

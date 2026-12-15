@@ -1,0 +1,49 @@
+{
+  "manifest_version": 3,
+  "name": "Shmirat Einayim – Image & Video Blur",
+  "version": "0.1.0",
+  "description": "A tzniut-minded filter that blurs images and video thumbnails containing women until you choose to reveal them. Best-effort, runs entirely on your device.",
+  "permissions": [
+    "storage",
+    "scripting"
+  ],
+  "host_permissions": [
+    "http://*/*",
+    "https://*/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Blurr"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "http://*/*",
+        "https://*/*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "css": [
+        "content.css"
+      ],
+      "run_at": "document_start"
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "models/*"
+      ],
+      "matches": [
+        "http://*/*",
+        "https://*/*"
+      ],
+      "use_dynamic_url": true
+    }
+  ],
+  "short_name": "Shmirat Einayim"
+}

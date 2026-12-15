@@ -1,0 +1,4 @@
+/* Blur-first: every <img> and <video> is blurred unless the classifier cleared it. */
+html[data-bfx-on] :is(img, video):not([data-bfx="ok"]):not([data-bfx="revealed"]) {
+  filter: blur(var(--bfx-blur, 20px)) !important;
+}
