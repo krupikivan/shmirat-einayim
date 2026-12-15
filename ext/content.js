@@ -1,10 +1,11 @@
 (() => {
   const ATTR = 'data-bfx'; // "ok" | "blur" | "revealed"; absent = not classified yet (blurred)
   const ROOT_ATTR = 'data-bfx-on';
-  const DEFAULTS = { enabled: true, blurPx: 20, threshold: 0.5, minSize: 64, strict: false, disabledHosts: [] };
-  const MAX_DIM = 640; // downscale before detection
+  const DEFAULTS = { enabled: true, blurPx: 20, threshold: 0.5, minSize: 64, strict: true, disabledHosts: [] };
+  const MAX_DIM = 800; // downscale before detection
   const MIN_FACE = 24; // ignore faces smaller than this (px, after downscale)
   const PERSON_MIN = 0.3; // person-detector confidence to count as "a person is here"
+  const MALE_SURE = 0.2; // a person is "clearly male" only if P(female) of their face is at most this
   const CACHE_MAX = 2000;
 
   const root = document.documentElement;
@@ -12,10 +13,11 @@
   let modelFailed = false;
 
   const state = new Map(); // <img>/<video> -> { res: Result|null, tried: string|null (signature of the sources last analysed), revealed: boolean }
-  // Result = { female: max P(female) over faces, hasFace: boolean, person: max P(person)|null (null = not run) }
+  // Result = { female: max P(female) over all faces found, person: max P(person)|null (null = person stage not run),
+  //            unclear: number of detected people we could not confirm as clearly male, dbg }
   const visible = new Set(); // elements near the viewport
   const resultCache = new Map(); // key (image url, 'poster:'+url, 'frame:'+videoSrc) -> Result
-  const ZERO = () => ({ female: 0, hasFace: false, person: 0 });
+  const ZERO = () => ({ female: 0, hasFace: false, person: 0, unclear: 0 });
   const inflight = new Map(); // key -> Promise<Result>
 
   const isActive = () =>
@@ -39,11 +41,7 @@
     root.style.setProperty('--bfx-blur', `${settings.blurPx}px`);
     if (isActive()) root.setAttribute(ROOT_ATTR, '');
     else root.removeAttribute(ROOT_ATTR);
-    for (const [img, st] of state) {
-      // Strict mode turned on: faceless images analysed earlier have no person verdict yet.
-      if (settings.strict && st.res && !st.res.hasFace && st.res.person === null) st.tried = null;
-      decide(img); // threshold may have changed
-    }
+    for (const img of state.keys()) decide(img); // threshold / strict may have changed
     schedule();
   }
 
@@ -166,9 +164,9 @@
   }
 
   function shouldBlur(res) {
-    if (res.hasFace) return res.female >= settings.threshold;
-    // No usable face: only Strict mode blurs, and only if a person was found.
-    return settings.strict && res.person !== null && res.person >= PERSON_MIN;
+    if (res.female >= settings.threshold) return true;
+    // Strict: blur unless every person found is clearly male.
+    return settings.strict && res.unclear > 0;
   }
 
   // ---------- work queue (one image at a time) ----------
@@ -224,13 +222,15 @@
       female: Math.max(...parts.map((r) => r.female)),
       hasFace: parts.some((r) => r.hasFace),
       person: parts.some((r) => r.person === null) ? null : Math.max(...parts.map((r) => r.person)),
+      unclear: parts.reduce((n, r) => n + (r.unclear || 0), 0),
+      dbg: parts.map((r) => r.dbg),
     };
     console.debug('[Shmirat Einayim]', JSON.stringify(st.res), sig);
     decide(el);
   }
 
   // ---------- classification ----------
-  const complete = (r) => r && (r.hasFace || !settings.strict || r.person !== null);
+  const complete = (r) => r && (r.female >= settings.threshold || r.person !== null);
 
   async function analyze(key, load) {
     const cached = resultCache.get(key);
@@ -250,9 +250,14 @@
         await ensureModel();
         drawToCanvas(bmp);
         const res = cached ?? (await detectFaces());
-        if (!res.hasFace && settings.strict && res.person === null) {
-          await ensurePersonModel();
-          res.person = await detectPerson();
+        // Look for people, then run the face model again on each person's head & shoulders (upscaled).
+        if (res.female < settings.threshold && res.person === null) {
+          try {
+            await findPeople(bmp, res);
+          } catch (e) {
+            console.warn('[Shmirat Einayim] person stage failed:', e);
+            res.person = 0;
+          }
         }
         return res;
       } finally {
@@ -401,7 +406,7 @@
 
   async function detectFaces() {
     const faces = await faceapi
-      .detectAllFaces(canvas, new faceapi.TinyFaceDetectorOptions({ inputSize: 416, scoreThreshold: 0.5 }))
+      .detectAllFaces(canvas, new faceapi.TinyFaceDetectorOptions({ inputSize: 512, scoreThreshold: 0.4 }))
       .withAgeAndGender();
 
     let female = 0;
@@ -412,26 +417,78 @@
       const pFemale = f.gender === 'female' ? f.genderProbability : 1 - f.genderProbability;
       if (pFemale > female) female = pFemale;
     }
-    return { female, hasFace, person: null };
+    return { female, hasFace, person: null, unclear: 0, dbg: { faces: faces.map((f) => [f.gender, +f.genderProbability.toFixed(2), Math.round(f.detection.box.width)]) } };
   }
 
-  // COCO-SSD: scores [1, anchors, 90]; channel 0 is the "person" class.
-  // Uses the canvas filled by drawToCanvas().
-  async function detectPerson() {
+  // COCO-SSD: scores [1, anchors, 90] (channel 0 = "person"), boxes [1, anchors, 1, 4] as normalised
+  // [ymin, xmin, ymax, xmax]. Reads the downscaled `canvas`. Returns up to 5 people after NMS.
+  async function detectPeople() {
     const tf = faceapi.tf;
     const input = tf.tidy(() => tf.browser.fromPixels(canvas).expandDims(0));
     let out;
     try {
       out = await personModel.executeAsync(input);
       const scoresT = out.find((t) => t.shape.length === 3);
-      const scores = await scoresT.data();
-      const classes = scoresT.shape[2];
-      let max = 0;
-      for (let i = 0; i < scores.length; i += classes) if (scores[i] > max) max = scores[i];
-      return max;
+      const boxesT = out.find((t) => t.shape.length === 4);
+      const [scores, boxes] = await Promise.all([scoresT.data(), boxesT.data()]);
+      const n = scoresT.shape[1];
+      const nClasses = scoresT.shape[2];
+      const personScores = new Float32Array(n);
+      for (let i = 0; i < n; i++) personScores[i] = scores[i * nClasses];
+      const boxes2d = tf.tensor2d(boxes, [n, 4]);
+      const scoresT1 = tf.tensor1d(personScores);
+      const sel = await tf.image.nonMaxSuppressionAsync(boxes2d, scoresT1, 5, 0.5, 0.2);
+      const idx = await sel.data();
+      boxes2d.dispose();
+      scoresT1.dispose();
+      sel.dispose();
+      return Array.from(idx, (i) => ({ score: personScores[i], box: Array.from(boxes.slice(i * 4, i * 4 + 4)) }));
     } finally {
       input.dispose();
       (Array.isArray(out) ? out : out ? [out] : []).forEach((t) => t.dispose());
     }
+  }
+
+  async function findPeople(bmp, res) {
+    await ensurePersonModel();
+    const people = await detectPeople();
+    res.person = people.reduce((m, p) => Math.max(m, p.score), 0);
+    res.dbg.people = [];
+    for (const p of people.filter((q) => q.score >= PERSON_MIN).slice(0, 4)) {
+      const f = await faceInHead(bmp, p.box);
+      res.dbg.people.push([+p.score.toFixed(2), f ? +f.female.toFixed(2) : null]);
+      if (f) {
+        res.hasFace = true;
+        res.female = Math.max(res.female, f.female);
+      }
+      if (!f || f.female > MALE_SURE) res.unclear++;
+    }
+  }
+
+  // Crop the head-and-shoulders area of a detected person from the full-size bitmap, upscale it,
+  // and run the face + gender models on it. Catches small, turned or partly-covered faces.
+  const cropCanvas = document.createElement('canvas');
+  async function faceInHead(bmp, [ymin, xmin, ymax, xmax]) {
+    const W = bmp.width;
+    const H = bmp.height;
+    const bw = (xmax - xmin) * W;
+    const bh = (ymax - ymin) * H;
+    const sx = Math.max(0, xmin * W - bw * 0.15);
+    const sy = Math.max(0, ymin * H - bh * 0.03);
+    const sw = Math.min(W - sx, bw * 1.3);
+    const sh = Math.min(H - sy, bh * 0.4);
+    if (sw < 16 || sh < 16) return null;
+    const scale = Math.min(4, 512 / Math.max(sw, sh));
+    cropCanvas.width = Math.round(sw * scale);
+    cropCanvas.height = Math.round(sh * scale);
+    cropCanvas.getContext('2d', { willReadFrequently: true }).drawImage(bmp, sx, sy, sw, sh, 0, 0, cropCanvas.width, cropCanvas.height);
+
+    const faces = await faceapi
+      .detectAllFaces(cropCanvas, new faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.4 }))
+      .withAgeAndGender();
+    const usable = faces.filter((f) => f.detection.box.width >= 40);
+    if (!usable.length) return null;
+    const best = usable.reduce((a, b) => (b.detection.score > a.detection.score ? b : a));
+    return { female: best.gender === 'female' ? best.genderProbability : 1 - best.genderProbability };
   }
 })();

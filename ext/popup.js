@@ -1,4 +1,4 @@
-const DEFAULTS = { enabled: true, blurPx: 20, threshold: 0.5, minSize: 64, strict: false, disabledHosts: [] };
+const DEFAULTS = { enabled: true, blurPx: 20, threshold: 0.5, minSize: 64, strict: true, disabledHosts: [] };
 const $ = (id) => document.getElementById(id);
 
 (async () => {
