@@ -417,7 +417,13 @@
       const pFemale = f.gender === 'female' ? f.genderProbability : 1 - f.genderProbability;
       if (pFemale > female) female = pFemale;
     }
-    return { female, hasFace, person: null, unclear: 0, dbg: { faces: faces.map((f) => [f.gender, +f.genderProbability.toFixed(2), Math.round(f.detection.box.width)]) } };
+    const found = faces
+      .filter((f) => f.detection.box.width >= MIN_FACE)
+      .map((f) => {
+        const r = f.detection.relativeBox;
+        return { cx: r.x + r.width / 2, cy: r.y + r.height / 2, female: f.gender === 'female' ? f.genderProbability : 1 - f.genderProbability };
+      });
+    return { female, hasFace, person: null, unclear: 0, faces: found, dbg: { faces: faces.map((f) => [f.gender, +f.genderProbability.toFixed(2), Math.round(f.detection.box.width)]) } };
   }
 
   // COCO-SSD: scores [1, anchors, 90] (channel 0 = "person"), boxes [1, anchors, 1, 4] as normalised
@@ -455,20 +461,31 @@
     res.person = people.reduce((m, p) => Math.max(m, p.score), 0);
     res.dbg.people = [];
     for (const p of people.filter((q) => q.score >= PERSON_MIN).slice(0, 4)) {
-      const f = await faceInHead(bmp, p.box);
-      res.dbg.people.push([+p.score.toFixed(2), f ? +f.female.toFixed(2) : null]);
-      if (f) {
-        res.hasFace = true;
-        res.female = Math.max(res.female, f.female);
+      // Every opinion we have about this person's gender: the head-and-shoulders crop (or, for close-ups,
+      // the whole box) plus any whole-image face that sits inside their box. Most-female opinion wins.
+      const [ymin, xmin, ymax, xmax] = p.box;
+      const votes = [];
+      const crop = (await faceInHead(bmp, p.box, 0.4)) ?? (await faceInHead(bmp, p.box, 1));
+      if (crop) votes.push(crop.female);
+      const padX = (xmax - xmin) * 0.1;
+      const padY = (ymax - ymin) * 0.1;
+      for (const f of res.faces || []) {
+        if (f.cx >= xmin - padX && f.cx <= xmax + padX && f.cy >= ymin - padY && f.cy <= ymax + padY) votes.push(f.female);
       }
-      if (!f || f.female > MALE_SURE) res.unclear++;
+      const fem = votes.length ? Math.max(...votes) : null;
+      res.dbg.people.push([+p.score.toFixed(2), fem === null ? null : +fem.toFixed(2)]);
+      if (fem !== null) {
+        res.hasFace = true;
+        res.female = Math.max(res.female, fem);
+      }
+      if (fem === null || fem > MALE_SURE) res.unclear++;
     }
   }
 
-  // Crop the head-and-shoulders area of a detected person from the full-size bitmap, upscale it,
+  // Crop the top `fraction` of a detected person's box (0.4 = head and shoulders) from the full-size bitmap, upscale it,
   // and run the face + gender models on it. Catches small, turned or partly-covered faces.
   const cropCanvas = document.createElement('canvas');
-  async function faceInHead(bmp, [ymin, xmin, ymax, xmax]) {
+  async function faceInHead(bmp, [ymin, xmin, ymax, xmax], fraction) {
     const W = bmp.width;
     const H = bmp.height;
     const bw = (xmax - xmin) * W;
@@ -476,7 +493,7 @@
     const sx = Math.max(0, xmin * W - bw * 0.15);
     const sy = Math.max(0, ymin * H - bh * 0.03);
     const sw = Math.min(W - sx, bw * 1.3);
-    const sh = Math.min(H - sy, bh * 0.4);
+    const sh = Math.min(H - sy, bh * fraction);
     if (sw < 16 || sh < 16) return null;
     const scale = Math.min(4, 512 / Math.max(sw, sh));
     cropCanvas.width = Math.round(sw * scale);
