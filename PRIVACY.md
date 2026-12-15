@@ -8,4 +8,4 @@ Shmirat Einayim processes images and video thumbnails **entirely on your device*
 - **Settings.** Your preferences (on/off, blur strength, sensitivity, paused sites) are stored locally in your browser via `chrome.storage.local` and never leave your device.
 - **Accuracy.** Classification is automatic and imperfect. It may miss images or blur ones it should not.
 
-Contact: open an issue at the project's GitHub repository.
+Contact: open an issue at https://github.com/krupikivan/shmirat-einayim/issues

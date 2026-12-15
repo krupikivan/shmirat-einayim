@@ -16,7 +16,12 @@
   },
   "action": {
     "default_popup": "popup.html",
-    "default_title": "Blurr"
+    "default_title": "Blurr",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
+      "48": "icons/icon48.png"
+    }
   },
   "content_scripts": [
     {
@@ -45,5 +50,11 @@
       "use_dynamic_url": true
     }
   ],
-  "short_name": "Shmirat Einayim"
+  "short_name": "Shmirat Einayim",
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  }
 }
