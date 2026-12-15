@@ -16,7 +16,7 @@ Then `chrome://extensions` → Developer mode → Load unpacked → select `ext/
 - Alt+click an image to reveal / re-blur it. Popup: enable, pause per site, blur strength, sensitivity.
 
 ## Known limits
-Images plus the first frame / poster of `<video>` elements (not frames shown after you press play), no CSS backgrounds, shadow DOM, or iframes. **Strict** (on by default) blurs any image containing a person unless every person's face is confidently male; this catches body shots, turned or covered faces, bikini/beach photos, and mixed groups. Turn it off in the popup to blur only when a face is read as female. People are found with a COCO-SSD detector (downloaded by `npm run build`), then each person's head-and-shoulders is cropped, upscaled and re-checked for a face and gender. Gender classification is imperfect.
+Images plus the first frame / poster of `<video>` elements (not frames shown after you press play), no CSS backgrounds, shadow DOM, or iframes. When a person's face can't be read as clearly male (turned away, covered, small), the popup's **unreadable faces** setting decides: *Blur if lots of bare skin* (default; a crude skin-colour check on the person's box), *Always blur*, or *Don't blur*. People are found with a COCO-SSD detector (downloaded by `npm run build`); each person's head-and-shoulders is cropped, upscaled and re-checked for a face and gender, and the readings are averaged. Gender classification is imperfect.
 
 ## Publishing
 `npm run package` builds `dist/shmirat-einayim.zip` (upload it in the Chrome Web Store developer dashboard). See [PRIVACY.md](PRIVACY.md).

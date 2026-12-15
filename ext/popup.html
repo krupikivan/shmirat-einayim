@@ -15,7 +15,12 @@
   <h1>Shmirat Einayim</h1>
   <label class="row"><span>Enabled</span><input type="checkbox" id="enabled"></label>
   <label class="row"><span>Pause on <b id="host"></b></span><input type="checkbox" id="paused"></label>
-  <label class="row"><span>Strict <small>(blur any person unless clearly male)</small></span><input type="checkbox" id="strict"></label>
+  <label>When a person's face can't be read <small>(turned away, covered, small)</small></label>
+  <select id="unclearMode" style="width:100%;padding:3px">
+    <option value="skin">Blur if lots of bare skin (default)</option>
+    <option value="always">Always blur (strictest)</option>
+    <option value="off">Don't blur</option>
+  </select>
   <label>Blur strength: <span id="blurVal"></span>px</label>
   <input type="range" id="blurPx" min="5" max="40" step="1">
   <label>Sensitivity <small>(higher = blurs more)</small></label>

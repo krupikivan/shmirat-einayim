@@ -1,4 +1,4 @@
-const DEFAULTS = { enabled: true, blurPx: 20, threshold: 0.5, minSize: 64, strict: true, disabledHosts: [] };
+const DEFAULTS = { enabled: true, blurPx: 20, threshold: 0.5, minSize: 64, unclearMode: 'skin', disabledHosts: [] };
 const $ = (id) => document.getElementById(id);
 
 (async () => {
@@ -11,14 +11,14 @@ const $ = (id) => document.getElementById(id);
   $('paused').disabled = !host;
   $('enabled').checked = s.enabled;
   $('paused').checked = s.disabledHosts.includes(host);
-  $('strict').checked = s.strict;
+  $('unclearMode').value = s.unclearMode;
   $('blurPx').value = s.blurPx;
   $('blurVal').textContent = s.blurPx;
   // sensitivity 0..100 maps to threshold 0.9..0.1 (higher sensitivity → lower threshold)
   $('sens').value = Math.round((0.9 - s.threshold) / 0.8 * 100);
 
   $('enabled').onchange = (e) => chrome.storage.local.set({ enabled: e.target.checked });
-  $('strict').onchange = (e) => chrome.storage.local.set({ strict: e.target.checked });
+  $('unclearMode').onchange = (e) => chrome.storage.local.set({ unclearMode: e.target.value });
   $('blurPx').oninput = (e) => {
     $('blurVal').textContent = e.target.value;
     chrome.storage.local.set({ blurPx: Number(e.target.value) });

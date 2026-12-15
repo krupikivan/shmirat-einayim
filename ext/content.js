@@ -1,10 +1,11 @@
 (() => {
   const ATTR = 'data-bfx'; // "ok" | "blur" | "revealed"; absent = not classified yet (blurred)
   const ROOT_ATTR = 'data-bfx-on';
-  const DEFAULTS = { enabled: true, blurPx: 20, threshold: 0.5, minSize: 64, strict: true, disabledHosts: [] };
+  const DEFAULTS = { enabled: true, blurPx: 20, threshold: 0.5, minSize: 64, unclearMode: 'skin', disabledHosts: [] };
   const MAX_DIM = 800; // downscale before detection
   const MIN_FACE = 24; // ignore faces smaller than this (px, after downscale)
   const PERSON_MIN = 0.3; // person-detector confidence to count as "a person is here"
+  const SKIN_MIN = 0.2; // share of a person's box that looks like bare skin before we blur an unreadable person
   const MALE_SURE = 0.2; // a person is "clearly male" only if P(female) of their face is at most this
   const CACHE_MAX = 2000;
 
@@ -14,10 +15,11 @@
 
   const state = new Map(); // <img>/<video> -> { res: Result|null, tried: string|null (signature of the sources last analysed), revealed: boolean }
   // Result = { female: max P(female) over all faces found, person: max P(person)|null (null = person stage not run),
-  //            unclear: number of detected people we could not confirm as clearly male, dbg }
+  //            unclear: number of detected people we could not confirm as clearly male,
+  //            unclearSkin: highest bare-skin share among those people, dbg }
   const visible = new Set(); // elements near the viewport
   const resultCache = new Map(); // key (image url, 'poster:'+url, 'frame:'+videoSrc) -> Result
-  const ZERO = () => ({ female: 0, hasFace: false, person: 0, unclear: 0 });
+  const ZERO = () => ({ female: 0, hasFace: false, person: 0, unclear: 0, unclearSkin: 0 });
   const inflight = new Map(); // key -> Promise<Result>
 
   const isActive = () =>
@@ -165,8 +167,11 @@
 
   function shouldBlur(res) {
     if (res.female >= settings.threshold) return true;
-    // Strict: blur unless every person found is clearly male.
-    return settings.strict && res.unclear > 0;
+    // People whose face we couldn't read as clearly male:
+    //  'always' → blur them all; 'skin' → blur only if they show a lot of bare skin; 'off' → show.
+    if (settings.unclearMode === 'always') return res.unclear > 0;
+    if (settings.unclearMode === 'skin') return res.unclearSkin >= SKIN_MIN;
+    return false;
   }
 
   // ---------- work queue (one image at a time) ----------
@@ -223,6 +228,7 @@
       hasFace: parts.some((r) => r.hasFace),
       person: parts.some((r) => r.person === null) ? null : Math.max(...parts.map((r) => r.person)),
       unclear: parts.reduce((n, r) => n + (r.unclear || 0), 0),
+      unclearSkin: Math.max(...parts.map((r) => r.unclearSkin || 0)),
       dbg: parts.map((r) => r.dbg),
     };
     console.debug('[Shmirat Einayim]', JSON.stringify(st.res), sig);
@@ -423,7 +429,7 @@
         const r = f.detection.relativeBox;
         return { cx: r.x + r.width / 2, cy: r.y + r.height / 2, female: f.gender === 'female' ? f.genderProbability : 1 - f.genderProbability };
       });
-    return { female, hasFace, person: null, unclear: 0, faces: found, dbg: { faces: faces.map((f) => [f.gender, +f.genderProbability.toFixed(2), Math.round(f.detection.box.width)]) } };
+    return { female, hasFace, person: null, unclear: 0, unclearSkin: 0, faces: found, dbg: { faces: faces.map((f) => [f.gender, +f.genderProbability.toFixed(2), Math.round(f.detection.box.width)]) } };
   }
 
   // COCO-SSD: scores [1, anchors, 90] (channel 0 = "person"), boxes [1, anchors, 1, 4] as normalised
@@ -479,8 +485,39 @@
         res.hasFace = true;
         res.female = Math.max(res.female, fem);
       }
-      if (fem === null || fem > MALE_SURE) res.unclear++;
+      if (fem === null || fem > MALE_SURE) {
+        res.unclear++;
+        const skin = skinShare(p.box);
+        res.unclearSkin = Math.max(res.unclearSkin, skin);
+        res.dbg.people[res.dbg.people.length - 1].push(+skin.toFixed(2));
+      }
     }
+  }
+
+  // Share of the person's box (read from the downscaled `canvas`) whose colour falls in a typical
+  // skin range (YCbCr). Crude: sand, wood and warm walls can look like skin, and it varies across tones.
+  const skinCanvas = document.createElement('canvas');
+  function skinShare([ymin, xmin, ymax, xmax]) {
+    const sx = Math.max(0, xmin * canvas.width);
+    const sy = Math.max(0, ymin * canvas.height);
+    const sw = Math.min(canvas.width - sx, (xmax - xmin) * canvas.width);
+    const sh = Math.min(canvas.height - sy, (ymax - ymin) * canvas.height);
+    if (sw < 4 || sh < 4) return 0;
+    const k = Math.min(1, 96 / Math.max(sw, sh));
+    skinCanvas.width = Math.max(1, Math.round(sw * k));
+    skinCanvas.height = Math.max(1, Math.round(sh * k));
+    const ctx = skinCanvas.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(canvas, sx, sy, sw, sh, 0, 0, skinCanvas.width, skinCanvas.height);
+    const d = ctx.getImageData(0, 0, skinCanvas.width, skinCanvas.height).data;
+    let skin = 0;
+    for (let i = 0; i < d.length; i += 4) {
+      const r = d[i], g = d[i + 1], b = d[i + 2];
+      const y = 0.299 * r + 0.587 * g + 0.114 * b;
+      const cb = 128 - 0.168736 * r - 0.331264 * g + 0.5 * b;
+      const cr = 128 + 0.5 * r - 0.418688 * g - 0.081312 * b;
+      if (y > 40 && y < 245 && cb >= 77 && cb <= 127 && cr >= 133 && cr <= 173) skin++;
+    }
+    return skin / (d.length / 4);
   }
 
   // Crop the top `fraction` of a detected person's box (0.4 = head and shoulders) from the full-size bitmap, upscale it,
