@@ -21,5 +21,8 @@ Images plus the first frame / poster of `<video>` elements (not frames shown aft
 ## Publishing
 `npm run package` builds `dist/shmirat-einayim.zip` (upload it in the Chrome Web Store developer dashboard). See [PRIVACY.md](PRIVACY.md).
 
+### Microsoft Edge
+Edge uses the same package, no code changes. Publish `dist/shmirat-einayim.zip` through Microsoft Partner Center → Edge → Extensions (free registration). Reuse the Chrome listing text, icons, screenshot and privacy policy URL.
+
 ## License
 MIT
