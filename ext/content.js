@@ -462,7 +462,8 @@
     res.dbg.people = [];
     for (const p of people.filter((q) => q.score >= PERSON_MIN).slice(0, 4)) {
       // Every opinion we have about this person's gender: the head-and-shoulders crop (or, for close-ups,
-      // the whole box) plus any whole-image face that sits inside their box. Most-female opinion wins.
+      // the whole box) plus any whole-image face that sits inside their box. Opinions are averaged: any single
+      // reading can be noisy (a cropped, upscaled face is the noisiest), so no one reading decides alone.
       const [ymin, xmin, ymax, xmax] = p.box;
       const votes = [];
       const crop = (await faceInHead(bmp, p.box, 0.4)) ?? (await faceInHead(bmp, p.box, 1));
@@ -472,7 +473,7 @@
       for (const f of res.faces || []) {
         if (f.cx >= xmin - padX && f.cx <= xmax + padX && f.cy >= ymin - padY && f.cy <= ymax + padY) votes.push(f.female);
       }
-      const fem = votes.length ? Math.max(...votes) : null;
+      const fem = votes.length ? votes.reduce((x, y) => x + y, 0) / votes.length : null;
       res.dbg.people.push([+p.score.toFixed(2), fem === null ? null : +fem.toFixed(2)]);
       if (fem !== null) {
         res.hasFace = true;
