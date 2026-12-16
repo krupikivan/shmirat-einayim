@@ -25,6 +25,9 @@
   const isActive = () =>
     settings.enabled && !modelFailed && !settings.disabledHosts.includes(location.hostname);
 
+  // After the extension is reloaded or updated, this script stays in the page but loses chrome.runtime.
+  const orphaned = () => !chrome.runtime?.id;
+
   // Blur-first: assume active until settings load, so nothing flashes unblurred.
   root.setAttribute(ROOT_ATTR, '');
 
@@ -200,7 +203,7 @@
   async function pump() {
     pumping = true;
     try {
-      while (isActive()) {
+      while (isActive() && !orphaned()) {
         const el = nextImage();
         if (!el) break;
         await process(el).catch((e) => console.debug('[Shmirat Einayim] failed, leaving blurred:', e));
@@ -261,6 +264,7 @@
           try {
             await findPeople(bmp, res);
           } catch (e) {
+            if (orphaned()) throw e; // no verdict: stay blurred
             console.warn('[Shmirat Einayim] person stage failed:', e);
             res.person = 0;
           }
@@ -378,6 +382,7 @@
           faceapi.nets.ageGenderNet.loadFromUri(uri),
         ]);
       } catch (e) {
+        if (orphaned()) throw e; // not a broken model: stay blurred until the page is refreshed
         // Fail open: if the model can't run, don't leave the whole page blurred.
         console.warn('[Shmirat Einayim] model failed to load, disabling on this page:', e);
         modelFailed = true;
